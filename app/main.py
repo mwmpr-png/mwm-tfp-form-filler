@@ -15,6 +15,7 @@ from fastapi.templating import Jinja2Templates
 from .extractor import build_case
 from .pdf_fill import fill_pdf, stamp_signatures, tfp_field_map, tfp_signature_plan
 from .insurer_fill import generate_insurer_forms
+from .manulife_gio import ManulifeTemplateError, read_bi_terms
 from .settings import PROJECT_ROOT, TEMPLATE_DIR, UPLOADS_DIR, OUTPUTS_DIR
 
 app = FastAPI(title="MWM Ai TFP Form Filler")
@@ -204,9 +205,13 @@ async def generate(
     upload_dir.mkdir(parents=True, exist_ok=True)
 
     docs: list[Path] = []
+    bi_path = None
     for up in [nric_file, bi_file]:
         p = await save_upload(up, upload_dir)
-        if p: docs.append(p)
+        if p:
+            docs.append(p)
+            if up is bi_file:
+                bi_path = p
     if other_documents:
         for up in other_documents:
             p = await save_upload(up, upload_dir)
@@ -215,6 +220,8 @@ async def generate(
     client_sig_path = await save_upload(client_signature, upload_dir)
 
     data = build_case(docs, adviser_email, product_type, expected_retirement_income)
+    if product_type.strip().lower() == "manulife" and bi_path:
+        data["manulife_gio_bi_terms"] = read_bi_terms(bi_path)
     signature_plan = tfp_signature_plan(data)
     needs_attention = _augment_needs_attention_with_runtime(data, client_sig_path, fa_sig_path, signature_plan)
     client = safe_name(data.get("client_name", "client"))
@@ -236,7 +243,10 @@ async def generate(
     # Manulife generates TFP + Manulife GIO Application + Manulife NFTF.
     # FWD generates TFP only, plus an on-screen/link notice to complete FWD submission online.
     # HSBC generates TFP + HSBC GIO Application + Customer Acknowledgement + E-Signing Consent + HSBC NFTF.
-    insurer_outputs = generate_insurer_forms(product_type, data, job_dir, client, client_sig_path, fa_sig_path)
+    try:
+        insurer_outputs = generate_insurer_forms(product_type, data, job_dir, client, client_sig_path, fa_sig_path)
+    except ManulifeTemplateError as error:
+        return HTMLResponse(str(error), status_code=503)
     outputs = [tfp_out] + insurer_outputs
 
     notice_outputs: list[Path] = []

@@ -71,6 +71,9 @@
   </div>
   <div class="wrap"><div class="card">
     <h2>Download Completed Documents</h2>
+    {% if product_type|trim|lower == 'manulife' %}
+    <div class="notice"><strong>Manulife GIO v1126:</strong> Review the editable application before submission. Complete any applicable owner/payor, funding, payout, tax, and declaration fields that are still blank. Do not treat the generated application as a completed submission.</div>
+    {% endif %}
     {% for name, url in outputs %}<a class="button" href="{{ url }}" target="_blank">{{ name }}</a>{% endfor %}
     {% if fwd_prompt %}
     <div class="notice">
