@@ -283,7 +283,7 @@ def openai_vision_extract_id(path: Path) -> dict[str, str]:
         if not model or model in {"gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"}:
             model = "gpt-6-luna"
         if model == "gpt-6-luna" or model.startswith("gpt-6-luna-"):
-            options = {"reasoning_effort": "none", "max_completion_tokens": 900}
+            options = {"extra_body": {"reasoning_effort": "none"}, "max_completion_tokens": 900}
         else:
             options = {"temperature": 0, "max_tokens": 600}
         prompt = (
