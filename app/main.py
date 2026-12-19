@@ -295,3 +295,74 @@ async def download(job_id: str, filename: str):
     if not path.exists():
         return HTMLResponse("File not found", status_code=404)
     return FileResponse(path, filename=path.name)
+
+
+# Ephemeral sandbox startup probe only. Never merge this branch.
+@app.on_event("startup")
+async def synthetic_luna_migration_probe():
+    import io
+    import re
+    import zipfile
+    import httpx
+    from PIL import Image, ImageDraw, ImageFont
+    from pypdf import PdfReader
+    from reportlab.pdfgen import canvas
+    from unittest.mock import patch
+    from . import extractor
+
+    def image_bytes(blank=False):
+        im = Image.new("RGB", (1000, 625), "white")
+        d = ImageDraw.Draw(im)
+        lines = ["SYNTHETIC QA FIXTURE. NOT A REAL DOCUMENT."] if blank else [
+            "SYNTHETIC QA FIXTURE. NOT A REAL DOCUMENT.", "Name: DEMO VISION FIXTURE",
+            "NRIC: S0000000J", "Date of Birth: 12/03/1984",
+        ]
+        for i, line in enumerate(lines):
+            d.text((30, 40 + 100 * i), line, fill="black", font=ImageFont.load_default(size=38))
+        f = io.BytesIO()
+        im.save(f, format="PNG")
+        return f.getvalue()
+
+    phase = "bootstrap"
+    try:
+        b = io.BytesIO()
+        pdf = canvas.Canvas(b)
+        for i, line in enumerate(["MANULIFE SYNTHETIC BENEFITS ILLUSTRATION",
+                                  "Prepared for Demo Vision Fixture", "Currency: SGD",
+                                  "Premium Frequency: Annual", "Annual Premium: S$12,345.00"]):
+            pdf.drawString(36, 800 - i * 25, line)
+        pdf.save()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost", timeout=100) as cli:
+            for blank in (False, True):
+                phase = "blank-request" if blank else "vision-request"
+                with patch.object(extractor, "local_ocr_id", return_value=""), patch.object(
+                    extractor, "openai_vision_extract_id", wraps=extractor.openai_vision_extract_id
+                ) as vision:
+                    response = await cli.post("/generate", data={"adviser_email": "qa@example.invalid", "product_type": "Manulife"},
+                                              files={"nric_file": ("qa.png", image_bytes(blank), "image/png"),
+                                                     "bi_file": ("qa-bi.pdf", b.getvalue(), "application/pdf")})
+                    assert vision.call_count == 1, "expected vision fallback"
+                phase += "-status-" + str(response.status_code)
+                assert response.status_code == 200
+                links = re.findall(r'href="([^"]+\.zip)"', response.text)
+                assert len(links) == 1, "expected one bundle"
+                download = await cli.get(links[0])
+                assert download.status_code == 200
+                z = zipfile.ZipFile(io.BytesIO(download.content))
+                assert len(z.namelist()) == 3
+                readers = [PdfReader(io.BytesIO(z.read(n))) for n in z.namelist()]
+                gio, = [r for r in readers if len(r.pages) == 19]
+                assert gio.get_fields(), "application editable"
+                vals = " ".join(str(f.get("/V", "")) for f in gio.get_fields().values())
+                if blank:
+                    phase = "blank-field-check"
+                    assert not re.search(r"[STFG][0-9]{7}[A-Z]", vals), "blank output fabricated ID"
+                else:
+                    phase = "vision-field-check"
+                    assert "S0000000J" in vals, "vision ID was not populated"
+                    assert re.search(r"12\D*0?3\D*1984", vals), "vision DOB was not populated"
+                    phase = "premium-field-check"
+                    assert "12345" in vals.replace(",", ""), "premium was not populated"
+        print("LUNA_SYNTHETIC_PROBE PASS: real API vision, blank ID guard, editable Manulife v1126, premium, and ZIP", flush=True)
+    except Exception as exc:
+        print(f"LUNA_SYNTHETIC_PROBE FAIL: {phase} ({type(exc).__name__})", flush=True)
