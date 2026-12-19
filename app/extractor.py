@@ -278,13 +278,20 @@ def openai_vision_extract_id(path: Path) -> dict[str, str]:
     try:
         from openai import OpenAI
         client = OpenAI(api_key=api_key)
-        model = os.getenv("OPENAI_VISION_MODEL") or os.getenv("OPENAI_MODEL") or "gpt-4.1-mini"
+        model = (os.getenv("OPENAI_VISION_MODEL") or os.getenv("OPENAI_MODEL") or "").strip()
+        # Existing deployments explicitly set the retiring model; migrate those too.
+        if not model or model in {"gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"}:
+            model = "gpt-6-luna"
+        if model == "gpt-6-luna" or model.startswith("gpt-6-luna-"):
+            options = {"reasoning_effort": "none", "max_completion_tokens": 900}
+        else:
+            options = {"temperature": 0, "max_tokens": 600}
         prompt = (
             "Extract the visible details from this Singapore NRIC/ID/passport image. "
             "Return only JSON with these keys when visible: client_name, nric, dob, gender, nationality, birthplace, residential_address, postal. "
             "Use exact document text. For dob use DD/MM/YYYY. Do not guess unreadable details."
         )
-        resp = client.chat.completions.create(model=model, temperature=0, max_tokens=600, messages=[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}])
+        resp = client.chat.completions.create(model=model, **options, messages=[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}])
         content = resp.choices[0].message.content or "{}"
         m = re.search(r"\{.*\}", content, flags=re.S)
         obj = json.loads(m.group(0) if m else content)
