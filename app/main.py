@@ -360,7 +360,7 @@ async def synthetic_luna_migration_probe():
                 else:
                     phase = "vision-field-check"
                     assert "S0000000J" in vals, "vision ID was not populated"
-                    assert re.search(r"12\D*0?3\D*1984", vals), "vision DOB was not populated"
+                    assert re.search(r"12\s+MAR\s+1984", vals, re.I), "vision DOB was not populated"
                     phase = "premium-field-check"
                     assert "12345" in vals.replace(",", ""), "premium was not populated"
         print("LUNA_SYNTHETIC_PROBE PASS: real API vision, blank ID guard, editable Manulife v1126, premium, and ZIP", flush=True)
